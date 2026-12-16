@@ -14,7 +14,7 @@
     "report": "playwright show-report"
   },
   "dependencies": {
-    "express": "^4.22.3"
+    "express": "^5.3.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0"
