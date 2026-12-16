@@ -84,7 +84,7 @@ jobs:
 
       - name: Upload reports, traces, screenshots, videos
         if: always()                           # evidence is MOST needed when tests fail
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.suite_name }}-shard-${{ matrix.shard }}
           path: |
