@@ -80,7 +80,7 @@ jobs:
       BASE_URL: http://localhost:3000  # REPLACE with staging URL
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
           cache: npm
