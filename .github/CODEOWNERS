@@ -1,0 +1,9 @@
+# Any change to tests or test-stage YAML needs QA review.
+# Replace with your real GitHub team or username, e.g. @my-org/qa-team or @my-username
+# Also enable: Settings > Branches > main > "Require review from Code Owners".
+
+/tests/                              @your-org/qa-team
+/perf/                               @your-org/qa-team
+/playwright.config.ts                @your-org/qa-team
+/.github/workflows/run-tests.yml     @your-org/qa-team
+/.github/workflows/pipeline.yml      @your-org/qa-team

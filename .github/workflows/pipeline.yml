@@ -1,0 +1,111 @@
+# =============================================================================
+#  MAIN PIPELINE — test stages only (QA/SDET-owned part).
+#  Each stage just calls the reusable test stage with a different tag + env.
+#
+#   PR            -> @smoke (API + UI)                         ~5 min, blocks merge
+#   main / DEV    -> @api full suite                           blocks
+#   main / STAGE  -> @regression UI, 2 shards in parallel      blocks
+#                 -> @quarantine                               runs, NEVER blocks
+#                 -> k6 performance smoke                      blocks on thresholds
+#
+#  To test real environments: set start_local_app: false and base_url to your env URL.
+# =============================================================================
+name: QA Test Stages
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  pr-smoke:
+    name: PR smoke
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/run-tests.yml
+    with:
+      suite_name: pr-smoke
+      grep: "@smoke"
+
+  dev-api:
+    name: DEV API tests
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/run-tests.yml
+    with:
+      suite_name: dev-api
+      grep: "@api"
+      project: api
+      # base_url: https://dev.your-app.com    # REPLACE when you have a real DEV env
+      # start_local_app: false
+    secrets: inherit
+
+  staging-regression:
+    name: STAGING UI regression
+    needs: dev-api                     # UI regression only runs if API layer is healthy
+    uses: ./.github/workflows/run-tests.yml
+    with:
+      suite_name: staging-regression
+      grep: "@regression"
+      project: chromium
+      shard_list: "[1, 2]"
+      shard_total: 2
+      # base_url: https://staging.your-app.com  # REPLACE
+      # start_local_app: false
+    secrets: inherit
+
+  quarantine:
+    name: Quarantined tests (non-blocking)
+    needs: dev-api
+    uses: ./.github/workflows/run-tests.yml
+    with:
+      suite_name: quarantine
+      grep: "@quarantine"
+      grep_invert: ""                  # run ONLY the quarantined ones
+      blocking: false                  # results visible, never blocks a release
+
+  perf-smoke:
+    name: STAGING performance smoke (k6)
+    needs: dev-api
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE_URL: http://localhost:3000  # REPLACE with staging URL
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Start demo app
+        run: |
+          npm start > app.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS "$BASE_URL/health" && exit 0; sleep 1; done
+          cat app.log; exit 1
+      - uses: grafana/setup-k6-action@v1
+      - name: Run k6 (fails if thresholds breached)
+        run: k6 run -e BASE_URL="$BASE_URL" perf/smoke.js
+
+  quality-gate:
+    name: Release quality gate
+    if: always() && github.event_name != 'pull_request'
+    needs: [dev-api, staging-regression, perf-smoke]   # quarantine deliberately NOT included
+    runs-on: ubuntu-latest
+    steps:
+      - name: Block release unless every blocking test stage passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -E '"result": "(failure|cancelled|skipped)"'; then
+            echo "❌ Quality gate FAILED — do not deploy"; exit 1
+          fi
+          echo "✅ Quality gate passed — safe to promote to production"

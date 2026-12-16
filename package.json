@@ -1,0 +1,22 @@
+{
+  "name": "qa-pipeline-practice",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Practice repo: QA/SDET-owned test stages in a CI/CD pipeline",
+  "scripts": {
+    "start": "node app/server.js",
+    "test": "playwright test --grep-invert @quarantine",
+    "test:smoke": "playwright test --grep @smoke --grep-invert @quarantine",
+    "test:api": "playwright test --project=api --grep @api",
+    "test:regression": "playwright test --project=chromium --grep @regression --grep-invert @quarantine",
+    "test:quarantine": "playwright test --grep @quarantine",
+    "test:summary": "node scripts/test-summary.js reports/results.json",
+    "report": "playwright show-report"
+  },
+  "dependencies": {
+    "express": "^4.22.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}

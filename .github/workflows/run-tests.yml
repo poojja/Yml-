@@ -1,0 +1,94 @@
+# =============================================================================
+#  REUSABLE TEST STAGE — written once, called by every environment.
+#  Change retries/reports/sharding HERE and every stage gets it.
+#  (Azure DevOps equivalent: a stage template; Jenkins: a shared library step.)
+# =============================================================================
+name: Run tests (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      suite_name:      { type: string,  required: true }               # shown in the summary
+      grep:            { type: string,  required: true }               # which tag to run, e.g. "@smoke"
+      grep_invert:     { type: string,  default: "@quarantine" }       # what to exclude
+      project:         { type: string,  default: "" }                  # "api" | "chromium" | "" (all)
+      base_url:        { type: string,  default: "http://localhost:3000" }
+      start_local_app: { type: boolean, default: true }                # false when testing a real env
+      shard_list:      { type: string,  default: "[1]" }               # e.g. "[1,2,3,4]"
+      shard_total:     { type: number,  default: 1 }
+      blocking:        { type: boolean, default: true }                # false => failures only warn
+    secrets:
+      API_TOKEN: { required: false }
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ inputs.suite_name }} (shard ${{ matrix.shard }}/${{ inputs.shard_total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30                        # time budget: a hung stage must not block the team
+    continue-on-error: ${{ !inputs.blocking }}
+    strategy:
+      fail-fast: false                         # let all shards finish => complete failure list
+      matrix:
+        shard: ${{ fromJSON(inputs.shard_list) }}
+
+    # Inputs go through env vars, not straight into scripts (avoids script injection).
+    env:
+      CI: "true"
+      BASE_URL: ${{ inputs.base_url }}
+      API_TOKEN: ${{ secrets.API_TOKEN }}
+      SUITE_NAME: ${{ inputs.suite_name }}
+      GREP: ${{ inputs.grep }}
+      GREP_INVERT: ${{ inputs.grep_invert }}
+      PROJECT: ${{ inputs.project }}
+      SHARD: ${{ matrix.shard }}
+      SHARD_TOTAL: ${{ inputs.shard_total }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install browser (skipped for API-only runs)
+        if: inputs.project != 'api'
+        run: npx playwright install --with-deps chromium
+
+      - name: Start demo app (only when not testing a deployed env)
+        if: inputs.start_local_app
+        run: |
+          npm start > app.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS "$BASE_URL/health" && exit 0
+            sleep 1
+          done
+          echo "App did not start"; cat app.log; exit 1
+
+      - name: Run tests
+        run: |
+          ARGS=(--grep "$GREP" --shard="$SHARD/$SHARD_TOTAL")
+          if [ -n "$GREP_INVERT" ]; then ARGS+=(--grep-invert "$GREP_INVERT"); fi
+          if [ -n "$PROJECT" ];     then ARGS+=(--project="$PROJECT"); fi
+          echo "npx playwright test ${ARGS[*]}"
+          npx playwright test "${ARGS[@]}"
+
+      - name: Test summary (passed / failed / flaky)
+        if: always()
+        run: node scripts/test-summary.js reports/results.json
+
+      - name: Upload reports, traces, screenshots, videos
+        if: always()                           # evidence is MOST needed when tests fail
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.suite_name }}-shard-${{ matrix.shard }}
+          path: |
+            playwright-report/
+            reports/
+            test-results/
+          retention-days: 14
