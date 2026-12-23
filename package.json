@@ -17,6 +17,6 @@
     "express": "^4.22.3"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0"
+    "@playwright/test": "^1.66.1"
   }
 }
